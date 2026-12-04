@@ -34,7 +34,7 @@ just verify           # post-apply health checks (plain ssh, no ansible)
 
 Ansible is provided ad hoc through nix (`nix shell nixpkgs#ansible`); nothing
 else is required locally beyond `ssh` and the private key
-`~/.ssh/ssh-key-2023-12-26.key`.
+`~/.ssh/id_homelab`.
 
 ## Infrastructure layer (OpenTofu)
 

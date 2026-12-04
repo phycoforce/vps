@@ -6,7 +6,7 @@
 set -u
 
 HOST=91.98.64.214
-KEY=~/.ssh/ssh-key-2023-12-26.key
+KEY=~/.ssh/id_homelab
 CTL=$(mktemp -u /tmp/verify-ssh-XXXXXX)
 SSH="ssh -i $KEY -o BatchMode=yes -o ConnectTimeout=10 \
      -o ControlMaster=auto -o ControlPath=$CTL -o ControlPersist=60 aaron@$HOST"

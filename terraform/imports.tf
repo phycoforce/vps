@@ -2,11 +2,6 @@
 # 2026-07-02). Harmless to keep once applied; delete whenever.
 
 import {
-  to = hcloud_ssh_key.aaron
-  id = "100618746"
-}
-
-import {
   to = hcloud_firewall.vps
   id = "2327163"
 }

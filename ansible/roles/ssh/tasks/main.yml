@@ -4,6 +4,7 @@
     user: "{{ vps_user }}"
     key: "{{ ssh_authorized_key }}"
     state: present
+    exclusive: true  # sole key — rotating ssh_authorized_key drops the old one
 
 - name: SSH hardening drop-in
   ansible.builtin.copy:
