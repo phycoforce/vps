@@ -3,31 +3,21 @@ resource "hcloud_ssh_key" "aaron" {
   public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPFQKaFMLobrQQZKoUow6k5jaKkwnyZJi/NoypeiQKoI"
 }
 
-# Ingress mirrors ufw on the host: ssh + sing-box + WireGuard. 3128/udp
-# matters — without it shadowsocks UDP relay silently degrades (see README
-# security notes).
+# The only public ingress is the WireGuard tunnel from home. SSH and sing-box
+# are reached through it (vps.internal) or over the tailnet; ufw on the host
+# still permits 22/tcp, so allow_public_ssh alone restores public SSH.
 resource "hcloud_firewall" "vps" {
   name = "firewall-1"
 
-  rule {
-    direction  = "in"
-    protocol   = "tcp"
-    port       = "22"
-    source_ips = ["0.0.0.0/0", "::/0"]
-  }
-
-  rule {
-    direction  = "in"
-    protocol   = "tcp"
-    port       = "3128"
-    source_ips = ["0.0.0.0/0", "::/0"]
-  }
-
-  rule {
-    direction  = "in"
-    protocol   = "udp"
-    port       = "3128"
-    source_ips = ["0.0.0.0/0", "::/0"]
+  # Break-glass / rebuild bootstrap only — see variables.tf.
+  dynamic "rule" {
+    for_each = var.allow_public_ssh ? [1] : []
+    content {
+      direction  = "in"
+      protocol   = "tcp"
+      port       = "22"
+      source_ips = ["0.0.0.0/0", "::/0"]
+    }
   }
 
   # Site-to-site tunnel from the home router. Open to all: home's IP is

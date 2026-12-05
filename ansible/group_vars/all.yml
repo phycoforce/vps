@@ -12,7 +12,8 @@ tailscale_hostname: german-vps
 singbox_image: ghcr.io/sagernet/sing-box:v1.13.14
 singbox_port: 3128
 
-# Rootful podman default bridge — DNAT target for published container ports.
+# Rootful podman default bridge. Unused since sing-box moved to the host
+# network; kept so the firewall role can remove the old DNAT route rules.
 podman_subnet: 10.88.0.0/16
 
 # Site-to-site WireGuard to the home MikroTik (interface wg-vps there,
@@ -25,10 +26,15 @@ wg_router_ip: 10.255.0.1
 wg_home_pubkey: "Ek5ygOuWH2annAoFCdlmjlDmrSXnPGLltKhBMf88Eiw="
 # Home TRUSTED VLAN: may SSH in over the tunnel, never banned by fail2ban.
 wg_trusted_cidr: 10.0.10.0/24
+# k8s nodes (SERVER VLAN): mihomo's pod egress is SNATed to these, and they
+# may reach sing-box over the tunnel. Must match the router's k8s-nodes list.
+wg_k8s_node_ips:
+  - 10.0.20.2/32
+  - 10.0.20.3/32
+  - 10.0.20.4/32
 # Home prefixes routed into the tunnel (and accepted from it). Only add what
 # must reach this box — the router default-denies everything else anyway.
-wg_home_cidrs:
-  - "{{ wg_trusted_cidr }}"
+wg_home_cidrs: "{{ [wg_trusted_cidr] + wg_k8s_node_ips }}"
 
 # Swap
 swap_file: /swapfile

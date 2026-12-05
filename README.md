@@ -7,7 +7,11 @@ The box runs rootful podman containers via quadlets:
 | Service   | Image                                  | Purpose                                   | Exposure |
 |-----------|----------------------------------------|-------------------------------------------|----------|
 | tailscale | `ghcr.io/tailscale/tailscale:latest`   | Tailnet exit node (`german-vps`)          | outbound only (userspace/netstack) |
-| sing-box  | `ghcr.io/sagernet/sing-box:v1.13.14`   | shadowsocks-2022 proxy exit               | 3128/tcp+udp |
+| sing-box  | `ghcr.io/sagernet/sing-box:v1.13.14`   | shadowsocks-2022 proxy exit (host network) | 3128/tcp from the k8s nodes via `wg0` only |
+
+Public ingress is **only `51820/udp`** (the WireGuard tunnel from home). SSH
+goes through the tunnel (`vps.internal`) or the tailnet; see
+[Break-glass access](#break-glass-access) if both are down.
 | ~~squid~~ | retired 2026-06-30                     | basic-auth forward proxy → see `archive/` | — |
 
 ## Repository layout
@@ -35,6 +39,31 @@ just verify           # post-apply health checks (plain ssh, no ansible)
 Ansible is provided ad hoc through nix (`nix shell nixpkgs#ansible`); nothing
 else is required locally beyond `ssh` and the private key
 `~/.ssh/id_homelab`.
+
+Ansible and `verify.sh` reach the box as `vps.internal` over the tunnel, so
+run them from home (TRUSTED VLAN). Away from home, go over the tailnet:
+`just ansible apply -e ansible_host=100.120.185.89` and
+`VPS_HOST=100.120.185.89 just verify`. Changes to `wg0` itself are best
+applied over the tailnet: recreating the interface drops the tunnel until
+the router's next keepalive (≤ 25 s).
+
+## Break-glass access
+
+In order of preference, if `vps.internal` stops answering:
+
+1. **Tailnet SSH** — `ssh aaron@100.120.185.89` (or `german-vps.tailba8af.ts.net`).
+   Independent of the tunnel, ufw and fail2ban (it arrives over loopback).
+2. **Reopen public SSH** (ufw and sshd still allow 22, only the Hetzner
+   firewall blocks it): `just tf apply -var allow_public_ssh=true`, or with no
+   workstation, in the Hetzner Cloud console: *Firewalls → firewall-1 →
+   Rules → Inbound → Add rule*: TCP, port 22, source *Any IPv4* + *Any IPv6*,
+   save. Close it again afterwards with a plain `just tf apply` (that also
+   reverts a console edit).
+3. **Console** — both accounts have locked passwords, so first *Servers →
+   ubuntu-4gb-nbg1-4 → Rescue → Reset root password* (works via the running
+   qemu-guest-agent), then open the console (the `>_` button) and log in as
+   root. Last resort: *Rescue → Enable rescue & power cycle* and mount the
+   disk.
 
 ## Infrastructure layer (OpenTofu)
 
@@ -88,10 +117,11 @@ Gotchas baked into the config:
   (PSK templated from secrets, 0600), Tailscale auth key in root-only
   `/etc/default/tailscale-container` instead of inline in the quadlet
   (with `TS_AUTH_ONCE=true`, so rotating the key can't crash-loop restarts),
-  forwarding sysctls (needed by podman's published-port DNAT; tailscale itself
-  runs userspace netstack), `podman-auto-update.timer`.
+  forwarding sysctls (only needed by bridge containers — both use the host
+  network now; tailscale runs userspace netstack), `podman-auto-update.timer`.
 - **firewall** — ufw: default deny in/routed, `limit 22/tcp`,
-  allow `3128/tcp+udp` plus the `route allow` rules podman's DNAT needs,
+  allow `3128/tcp+udp` (public until mihomo uses the tunnel) and 3128/tcp on
+  `wg0` from the k8s nodes (`wg_k8s_node_ips`),
   `51820/udp` for the tunnel, and SSH from home TRUSTED on `wg0` (inserted
   as rule 1 so it skips the rate limit), with an auto-rollback guard around
   the first enable. fail2ban sshd jail (systemd backend, incremental bans,
@@ -132,9 +162,11 @@ Gotchas baked into the config:
    server type, image, location, firewall attachment, SSH key and
    `cloud-init/user-data.yaml` all from `terraform/main.tf`. If the create
    fails because cax11 is sold out (it often is), bump `server_type` to
-   cax21. (sing-box is effectively IPv4-only: podman's default network has no
-   IPv6 DNAT, so 3128 rules only matter for v4.)
-2. `ansible/inventory.ini` needs no change — the addresses are reused.
+   cax21. Apply with `-var allow_public_ssh=true`: the new box has no tunnel
+   or tailscale until ansible has run, so public SSH is the only way in.
+2. Run ansible against the public IP: add `-e ansible_host=91.98.64.214` to
+   the commands in step 4 (and `VPS_HOST=91.98.64.214` for verify) — the
+   addresses are reused, but `vps.internal` only works once step 6 is done.
 3. Secrets: new Tailscale auth key (tag:container) in `secrets/secrets.yml`
    (or restore `/opt/tailscale` to keep the node identity); keep the same
    `shadowsocks_psk` so clients continue to work, and the same `wg_vps_psk`
@@ -148,12 +180,14 @@ Gotchas baked into the config:
    …`, or `sudo wg show wg0 public-key`) into the `german-vps` peer in the
    mikrotik-terraform repo and apply it there. Home initiates, so the
    tunnel comes up within ~25 s; `verify.sh` warns until it does.
+7. Once `ssh vps.internal` works, close public SSH again: `just tf apply`.
 
 ## Security posture notes
 
-- Ingress is filtered twice: Hetzner Cloud firewall (22, 3128, 51820/udp)
-  **and** ufw on the host. Verify the Hetzner rule for 3128 includes **UDP**,
-  or shadowsocks UDP relay silently degrades.
+- Ingress is filtered twice: the Hetzner Cloud firewall (only `51820/udp`,
+  plus 22 when `allow_public_ssh` is set) **and** ufw on the host (22
+  rate-limited from anywhere so the break-glass works, 3128 only from the k8s
+  nodes on `wg0`, 51820/udp).
 - **ufw can't filter container traffic.** netavark's `NETAVARK_FORWARD` jump
   is the first rule in `FORWARD`, ahead of every ufw chain, so `ufw route`
   rules never see container egress. Anything that must constrain containers
@@ -166,8 +200,9 @@ Gotchas baked into the config:
   `flush ruleset` and would wipe ufw's, netavark's and `wg_guard`'s rules.
 - **After any manual `ufw reload`/`ufw disable && enable`, run
   `sudo podman network reload --all`** — ufw's iptables-restore flushes
-  netavark's FORWARD rules and sing-box stops accepting new connections until
-  they're re-added. The playbook does this automatically on every apply.
+  netavark's FORWARD rules. Nothing depends on them while no container uses
+  the podman bridge, but a future bridge container would break until they're
+  re-added. The playbook does this automatically on every apply.
 - All accounts have locked passwords; auth is a single RSA-2048 key. Consider
   rotating to ed25519 (`ssh-keygen -t ed25519`), adding the new public key to
   `ansible/group_vars/all.yml` + Hetzner console, applying, then removing the

@@ -5,7 +5,10 @@
 # would otherwise rate-ban us for opening ~20 connections in a row.
 set -u
 
-HOST=91.98.64.214
+# Over the site-to-site tunnel by default; away from home use the tailnet
+# (VPS_HOST=100.120.185.89), in a break-glass the public IP.
+HOST=${VPS_HOST:-vps.internal}
+PUBLIC=91.98.64.214
 KEY=~/.ssh/id_homelab
 CTL=$(mktemp -u /tmp/verify-ssh-XXXXXX)
 SSH="ssh -i $KEY -o BatchMode=yes -o ConnectTimeout=10 \
@@ -19,7 +22,8 @@ check(){ local desc=$1; shift; if "$@" >/dev/null 2>&1; then ok "$desc"; else ba
 
 echo "== Connectivity =="
 check "SSH reachable as aaron"            $SSH true
-check "sing-box port 3128/tcp reachable"  nc -z -w 5 "$HOST" 3128
+check "public 22/tcp closed"            bash -c "! nc -z -w 5 $PUBLIC 22"
+check "public 3128/tcp closed"          bash -c "! nc -z -w 5 $PUBLIC 3128"
 
 echo "== sshd effective config =="
 sshd_t=$($SSH 'sudo -n sshd -T 2>/dev/null' || true)
@@ -32,8 +36,9 @@ echo "== Firewall / fail2ban =="
 ufw_out=$($SSH 'sudo -n ufw status' || true)
 grep -q  'Status: active'                <<<"$ufw_out" && ok "ufw active"                  || bad "ufw active"
 grep -Eq '^22/tcp\s+LIMIT'               <<<"$ufw_out" && ok "ufw limits 22/tcp"           || bad "ufw limits 22/tcp"
-grep -Eq '3128.*ALLOW FWD'               <<<"$ufw_out" && ok "ufw route-allows 3128 (DNAT)" || bad "ufw route-allows 3128 (DNAT)"
-check "netavark FORWARD rules present"  $SSH 'sudo -n iptables -S FORWARD | grep -q NETAVARK'
+grep -Eq '3128/tcp on wg0.*10\.0\.20\.' <<<"$ufw_out" && ok "ufw allows 3128 from k8s on wg0" || bad "ufw allows 3128 from k8s on wg0"
+grep -Eq '^3128/(tcp|udp) +ALLOW +Anywhere' <<<"$ufw_out" && bad "ufw has no public 3128 allow" || ok "ufw has no public 3128 allow"
+grep -q  'ALLOW FWD'                     <<<"$ufw_out" && bad "stale podman route rules gone"  || ok "stale podman route rules gone"
 check "fail2ban sshd jail active"       $SSH 'sudo -n fail2ban-client status sshd'
 check "rollback guard not armed"        $SSH '! systemctl is-active --quiet ufw-rollback-guard.timer'
 
@@ -54,6 +59,8 @@ fi
 echo "== Containers =="
 check "tailscale container running" $SSH 'sudo -n podman ps --format "{{.Names}}" | grep -q tailscale'
 check "sing-box container running"  $SSH 'sudo -n podman ps --format "{{.Names}}" | grep -q sing-box'
+check "sing-box on host network"    $SSH 'sudo -n podman inspect -f "{{.HostConfig.NetworkMode}}" sing-box | grep -qx host'
+check "sing-box listens 0.0.0.0:3128" $SSH 'sudo -n ss -tlnpH "sport = :3128" | grep -q "0.0.0.0:3128.*sing-box"'
 check "tailscale logged in"         $SSH 'sudo -n podman exec systemd-tailscale tailscale status --peers=false'
 check "podman-auto-update.timer on" $SSH 'systemctl is-enabled --quiet podman-auto-update.timer'
 check "squid quadlet gone"          $SSH 'test ! -e /etc/containers/systemd/squid.container'

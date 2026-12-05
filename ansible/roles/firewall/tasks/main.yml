@@ -3,10 +3,12 @@
 # plus fail2ban against the constant SSH brute-force. The tunnel's own
 # "no new connections into home" guard is nftables, in roles/wireguard.
 #
-# podman interplay: published container ports (3128) are DNATed in PREROUTING
-# and traverse the FORWARD chain, so they need `route allow` rules, not just
-# INPUT allows. `ufw enable` (and any manual `ufw reload`!) flushes netavark's
-# FORWARD plumbing, so we always finish with `podman network reload --all`.
+# podman interplay: both containers run on the host network, so ufw's INPUT
+# rules apply to them directly. Should a bridge container ever return, its
+# published ports are DNATed and traverse FORWARD, where netavark's accept
+# sits ahead of ufw. `ufw enable` (and any manual `ufw reload`!) flushes
+# netavark's FORWARD plumbing, so we always finish with
+# `podman network reload --all` (a no-op while the bridge is unused).
 
 - name: fail2ban sshd jail
   ansible.builtin.template:
@@ -66,40 +68,52 @@
     insert: 1
     comment: SSH from home TRUSTED via wg0 (not rate limited)
 
-# Defense in depth only: external 3128 traffic is DNATed in PREROUTING and
-# never reaches INPUT. This keeps `ufw status` self-documenting and covers a
-# future host-level listener on the port.
-- name: Allow sing-box inbound
+# sing-box runs on the host network, so its traffic hits INPUT and ufw is a
+# real second layer: it's reachable over the tunnel only (rule below), even
+# if 3128 were ever reopened on the Hetzner firewall by mistake.
+- name: Remove the old public sing-box allow
   community.general.ufw:
     rule: allow
     port: "{{ singbox_port }}"
     proto: "{{ item }}"
-    comment: sing-box shadowsocks-2022
+    delete: true
   loop:
     - tcp
     - udp
 
-- name: Allow forwarded traffic to the sing-box container (podman DNAT)
+# mihomo in k8s reaches sing-box over the tunnel; pod egress is SNATed to the
+# node IPs. TCP only — browsers talk HTTP to mihomo, so no ss UDP relay.
+- name: Allow sing-box from the k8s nodes over the tunnel
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: wg0
+    from_ip: "{{ item }}"
+    to_port: "{{ singbox_port }}"
+    proto: tcp
+    comment: sing-box from k8s node via wg0 (mihomo)
+  loop: "{{ wg_k8s_node_ips }}"
+
+# Retired with sing-box's move off the podman bridge: no container publishes
+# ports or egresses via the bridge any more.
+- name: Remove the old podman DNAT route rules for sing-box
   community.general.ufw:
     rule: allow
     route: true
     proto: "{{ item }}"
     to_ip: "{{ podman_subnet }}"
     to_port: "{{ singbox_port }}"
-    comment: DNAT path into podman bridge for sing-box
+    delete: true
   loop:
     - tcp
     - udp
 
-# Container egress would otherwise fall through ufw's chains to netavark's
-# blanket ACCEPT — accepted anyway, but logged as misleading [UFW BLOCK].
-# Accept it explicitly instead.
-- name: Allow forwarded traffic from the podman bridge (container egress)
+- name: Remove the old podman bridge egress route rule
   community.general.ufw:
     rule: allow
     route: true
     from_ip: "{{ podman_subnet }}"
-    comment: container egress (sing-box upstream connections)
+    delete: true
 
 - name: Enable ufw logging (low)
   community.general.ufw:

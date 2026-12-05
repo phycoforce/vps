@@ -8,8 +8,11 @@ ContainerName=sing-box
 Image={{ singbox_image }}
 Exec=run -c /etc/sing-box/config.json
 Volume=/opt/sing-box/config.json:/etc/sing-box/config.json:ro
-PublishPort={{ singbox_port }}:{{ singbox_port }}/tcp
-PublishPort={{ singbox_port }}:{{ singbox_port }}/udp
+# Host network: listens on 0.0.0.0:{{ singbox_port }} directly, so ufw's INPUT
+# rules apply (podman's DNAT path bypassed ufw), it's reachable on the tunnel
+# address with no boot-order dependency on wg0, and its egress is
+# host-originated, so wg-guard's output chain covers it.
+Network=host
 AutoUpdate=registry
 
 [Service]

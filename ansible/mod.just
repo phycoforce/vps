@@ -10,8 +10,8 @@ apply *args:
     {{ ansible }} ansible-playbook site.yml {{ args }}
 
 [doc('Dry run with diff (command-based tasks may still show as changed)')]
-check:
-    {{ ansible }} ansible-playbook site.yml --check --diff
+check *args:
+    {{ ansible }} ansible-playbook site.yml --check --diff {{ args }}
 
 [doc('Syntax-check the playbook')]
 syntax:
