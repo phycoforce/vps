@@ -10,8 +10,7 @@ site.yml         linguist-language=Ansible
 
 # Plain YAML (not Ansible) -----------------------------------------------------
 cloud-init/*.yaml    linguist-language=YAML
-secrets/*.example    linguist-language=YAML
-secrets/hcloud-token.example linguist-language=Text
+ansible/secrets.yml.tpl linguist-language=YAML
 
 # --- Jinja2 templates --------------------------------------------------------
 # The final extension (.j2) wins even for *.json.j2 / *-env.j2 files.
@@ -19,6 +18,7 @@ secrets/hcloud-token.example linguist-language=Text
 
 # --- OpenTofu ----------------------------------------------------------------
 *.tf             linguist-language=HCL
+terraform/terraform.tfvars.tpl linguist-language=HCL
 terraform/.terraform.lock.hcl linguist-generated
 
 # --- Justfile ----------------------------------------------------------------

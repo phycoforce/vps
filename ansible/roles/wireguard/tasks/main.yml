@@ -67,7 +67,7 @@
     mode: "0640"
   when: wg_key.stat.exists or not ansible_check_mode
 
-- name: Pre-shared key (same value as the router's terraform.tfvars)
+- name: Pre-shared key (1Password wireguard-vps, shared with the router)
   ansible.builtin.copy:
     content: "{{ wg_vps_psk }}\n"
     dest: /etc/systemd/network/wg0.psk

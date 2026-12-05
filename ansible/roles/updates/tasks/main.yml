@@ -59,7 +59,7 @@
 
 - name: Note when Pro is skipped
   ansible.builtin.debug:
-    msg: "Ubuntu Pro not attached and no token provided — ESM disabled. Add ubuntu_pro_token to secrets/secrets.yml."
+    msg: "Ubuntu Pro not attached and no token provided — ESM disabled. Set UBUNTU_PRO_TOKEN in the 1Password german-vps item."
   when:
     - not pro_attached
     - ubuntu_pro_token | length == 0

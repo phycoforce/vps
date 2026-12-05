@@ -9,6 +9,7 @@ terraform {
   }
 }
 
-# Token comes from the HCLOUD_TOKEN environment variable; the justfile
-# tf-* recipes populate it from gitignored ../secrets/hcloud-token.
-provider "hcloud" {}
+# Token comes from 1Password via terraform.tfvars.tpl (see variables.tf).
+provider "hcloud" {
+  token = var.hcloud_token
+}

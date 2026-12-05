@@ -16,3 +16,8 @@ mod tf "terraform"
 [doc('Post-apply health checks (plain ssh, no ansible needed)')]
 verify:
     ./scripts/verify.sh
+
+# Resolve a template's op:// references from 1Password to stdout
+[private]
+template file:
+    op inject --in-file "{{ file }}"

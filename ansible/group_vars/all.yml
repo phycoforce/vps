@@ -1,5 +1,5 @@
 # Non-secret configuration for german-vps (Hetzner CAX11, Ubuntu 24.04 arm64).
-# Secrets live in secrets/secrets.yml (gitignored) — see secrets/secrets.yml.example.
+# Secrets come from 1Password at run time — see ansible/secrets.yml.tpl.
 
 vps_user: aaron
 
@@ -17,7 +17,7 @@ singbox_port: 3128
 podman_subnet: 10.88.0.0/16
 
 # Site-to-site WireGuard to the home MikroTik (interface wg-vps there,
-# 10.255.0.1). The PSK lives in secrets/secrets.yml (wg_vps_psk).
+# 10.255.0.1). The PSK is wg_vps_psk in secrets.yml.tpl (1Password wireguard-vps).
 wg_listen_port: 51820
 wg_mtu: 1420                 # home PPPoE is 1492; 1420 + 60 B v4 overhead fits
 wg_transit_cidr: 10.255.0.0/30

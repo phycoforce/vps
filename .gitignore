@@ -1,10 +1,12 @@
-# Live secrets — never committed. See the *.example files in secrets/
-secrets/*
-!secrets/*.example
+# Secrets live in 1Password and are rendered from the committed *.tpl files at
+# run time. Keep any rendered or legacy plaintext copies out of git; secrets/
+# is the old plaintext location.
+secrets/
+ansible/secrets.yml
 *.retry
 
 # OpenTofu — local state and working dir stay out of git
-# (.terraform.lock.hcl IS committed; token lives in gitignored secrets/hcloud-token)
+# (.terraform.lock.hcl IS committed; saved plans embed the API token)
 terraform/.terraform/
 terraform/*.tfstate
 terraform/*.tfstate.*

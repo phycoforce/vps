@@ -20,16 +20,39 @@ goes through the tunnel (`vps.internal`) or the tailnet; see
 ansible/     config *inside* the box — playbook, roles, inventory
 terraform/   Hetzner resources *around* it — OpenTofu, local state
 cloud-init/  day-0 user data, consumed by terraform on a rebuild
-secrets/     gitignored live secrets + committed *.example templates
 scripts/     verify.sh health checks, apply.sh wrapper
 archive/     retired configs kept for reference
 ```
 
+## Secrets
+
+All secrets live in the 1Password **`infrastructure`** vault; the repo holds
+only `op://` references in two committed templates, resolved with `op inject`
+at run time and streamed to the tool, so no resolved value is ever written to
+disk:
+
+| Template                         | Consumer  | Items |
+|----------------------------------|-----------|-------|
+| `ansible/secrets.yml.tpl`        | Ansible: the play's first pre-task pipes `op inject` into `set_fact` | `german-vps` (`TAILSCALE_AUTHKEY`, `SHADOWSOCKS_PSK`, `UBUNTU_PRO_TOKEN`), `wireguard-vps` (`PSK`) |
+| `terraform/terraform.tfvars.tpl` | OpenTofu: `just tf …` passes `-var-file=<(just template …)` | `hetzner-cloud` (`HCLOUD_TOKEN`) |
+
+`op` authenticates through the 1Password desktop app's CLI integration, so
+the first call in each terminal waits for an approval on screen. Nothing else
+(no Connect server, service account or env file) is involved, and the
+`infrastructure` vault is workstation-only: never grant it to the 1Password
+Connect server, which the cluster also uses. `wireguard-vps/PSK` is shared
+with the router in the mikrotik-terraform repo, so both tunnel ends read the
+same item. Item titles are lowercase-kebab with UPPER_SNAKE fields (bare
+`op://` references can't contain spaces). Read one by hand with
+`op read op://infrastructure/<item>/<FIELD>`.
+
+Rendered values still end up where the tools put them: in the files on the
+box, and in any saved `tofu plan -out` file (plans embed variable values;
+`*.tfplan` is gitignored). The state doesn't hold the token.
+
 ## Usage
 
 ```sh
-cp secrets/secrets.yml.example secrets/secrets.yml     # first time; fill in, chmod 600
-cp secrets/hcloud-token.example secrets/hcloud-token   # first time; Hetzner API token, chmod 600
 just ansible syntax   # lint the playbook
 just ansible check    # dry run
 just ansible apply    # converge the server (idempotent, re-run any time)
@@ -78,9 +101,10 @@ just tf plan              # preview infra drift/changes
 just tf apply             # apply them
 ```
 
-The API token is read from `secrets/hcloud-token` (gitignored, chmod 600 —
-same treatment as the Ansible secrets); an exported `$HCLOUD_TOKEN` takes
-precedence if set.
+The API token comes from 1Password (`hetzner-cloud/HCLOUD_TOKEN`, see
+[Secrets](#secrets)) as the sensitive `hcloud_token` variable. Raw
+equivalent from `terraform/`:
+`tofu plan -var-file=<(op inject -i terraform.tfvars.tpl)`.
 
 State is local (`terraform/terraform.tfstate`, gitignored) — treat it as the
 machine-local source of truth; only `.terraform.lock.hcl` is committed.
@@ -167,11 +191,10 @@ Gotchas baked into the config:
 2. Run ansible against the public IP: add `-e ansible_host=91.98.64.214` to
    the commands in step 4 (and `VPS_HOST=91.98.64.214` for verify) — the
    addresses are reused, but `vps.internal` only works once step 6 is done.
-3. Secrets: new Tailscale auth key (tag:container) in `secrets/secrets.yml`
-   (or restore `/opt/tailscale` to keep the node identity); keep the same
-   `shadowsocks_psk` so clients continue to work, and the same `wg_vps_psk`
-   (1Password: "WireGuard PSK - home router to Hetzner VPS") so it still
-   matches the router.
+3. Secrets: put a new Tailscale auth key (tag:container) in 1Password
+   `german-vps/TAILSCALE_AUTHKEY` (or restore `/opt/tailscale` to keep the
+   node identity). Leave `SHADOWSOCKS_PSK` alone so clients keep working, and
+   `wireguard-vps/PSK` too: the router reads the same item.
 4. `just ansible apply && just verify`.
 5. Fresh Tailscale registrations: approve the exit node in the admin console.
 6. Site-to-site tunnel: the new box generates a **new WireGuard keypair**
@@ -215,6 +238,7 @@ Gotchas baked into the config:
   `:latest` nightly — accepted trade-off for hands-off updates.
 - **Follow-ups after first apply** (one-time, manual):
   - Rotate the Tailscale OAuth key in the admin console (the old one sat
-    world-readable in the quadlet since 2025) and update `secrets/secrets.yml`.
-  - Consider rotating `shadowsocks_psk` (`openssl rand -base64 32`) and
-    updating your client configs.
+    world-readable in the quadlet since 2025) and update
+    `german-vps/TAILSCALE_AUTHKEY` in 1Password.
+  - Consider rotating `german-vps/SHADOWSOCKS_PSK` (`openssl rand -base64 32`)
+    and updating your client configs.

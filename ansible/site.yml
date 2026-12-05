@@ -4,10 +4,17 @@
 - name: Configure and harden german-vps
   hosts: vps
   become: true
-  vars_files:
-    - ../secrets/secrets.yml
 
   pre_tasks:
+    # One `op inject` per run, on the controller; values exist only in memory.
+    # (-e @<(...) doesn't work: Ansible resolves /dev/fd/N to pipe:[...].)
+    - name: Load secrets from 1Password
+      ansible.builtin.set_fact:
+        "{{ item.key }}": "{{ item.value }}"
+      loop: "{{ lookup('ansible.builtin.pipe', 'op inject --in-file secrets.yml.tpl') | from_yaml | dict2items }}"
+      no_log: true
+      tags: always
+
     - name: Ensure secrets are present
       ansible.builtin.assert:
         that:
@@ -16,8 +23,9 @@
           - ubuntu_pro_token is defined
           - wg_vps_psk is defined and wg_vps_psk | length == 44
         fail_msg: >-
-          secrets/secrets.yml is missing or incomplete.
-          Copy secrets/secrets.yml.example and fill it in.
+          A secret from ansible/secrets.yml.tpl is missing or empty.
+          Check its item in the 1Password "infrastructure" vault.
+      tags: always
 
   roles:
     - base      # packages, NTP, needrestart, swap, sysctl hardening

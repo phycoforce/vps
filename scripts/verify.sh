@@ -79,7 +79,7 @@ check "swap active"                  $SSH 'swapon --show=NAME --noheadings | gre
 if $SSH 'sudo -n pro api u.pro.status.is_attached.v1 2>/dev/null' | grep -q '"is_attached": *true'; then
   ok "Ubuntu Pro attached"
 else
-  printf ' \033[33mWARN\033[0m Ubuntu Pro not attached (add token to secrets/secrets.yml and re-apply)\n'
+  printf ' \033[33mWARN\033[0m Ubuntu Pro not attached (set UBUNTU_PRO_TOKEN in 1Password german-vps and re-apply)\n'
 fi
 
 echo
