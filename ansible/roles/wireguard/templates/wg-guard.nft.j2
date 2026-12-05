@@ -1,0 +1,28 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+# No NEW connections from this box into home over the tunnel; replies to
+# home-initiated flows are untouched. Base chains at priority filter - 10 run
+# before iptables-nft's (ufw, netavark) and a drop in any base chain is final,
+# so netavark's blanket FORWARD accept can't bypass this.
+
+# Atomic replace: make sure the table exists, drop it, redefine it.
+table inet wg_guard
+delete table inet wg_guard
+
+table inet wg_guard {
+	chain forward {
+		type filter hook forward priority filter - 10; policy accept;
+		# Containers (sing-box) may not reach into home.
+		oifname "wg0" ct state new drop
+		# Home may not use this box as a router to the internet.
+		iifname "wg0" oifname "eth0" drop
+	}
+
+	chain output {
+		type filter hook output priority filter - 10; policy accept;
+		# Tunnel health check: ping the router's tunnel address.
+		oifname "wg0" ip daddr {{ wg_router_ip }} icmp type echo-request accept
+		# Host processes (tailscaled exit-node dials, ...) may not reach into home.
+		oifname "wg0" ct state new drop
+	}
+}

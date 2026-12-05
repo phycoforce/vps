@@ -37,6 +37,20 @@ check "netavark FORWARD rules present"  $SSH 'sudo -n iptables -S FORWARD | grep
 check "fail2ban sshd jail active"       $SSH 'sudo -n fail2ban-client status sshd'
 check "rollback guard not armed"        $SSH '! systemctl is-active --quiet ufw-rollback-guard.timer'
 
+echo "== Site-to-site tunnel =="
+check "wg0 up with 10.255.0.2/30"          $SSH 'ip -4 -br addr show wg0 | grep -q "10.255.0.2/30"'
+check "WireGuard listening on 51820/udp"   $SSH 'ss -ulnH "sport = :51820" | grep -q .'
+check "nft wg_guard table loaded"          $SSH 'sudo -n nft list table inet wg_guard'
+grep -Eq '^51820/udp\s+ALLOW'          <<<"$ufw_out" && ok "ufw allows 51820/udp"       || bad "ufw allows 51820/udp"
+check "ufw rule 1 is SSH via wg0"          $SSH 'sudo -n ufw status numbered | grep -E "^\[ ?1\]" | grep -q "on wg0"'
+check "tunnel rollback guard not armed"    $SSH '! systemctl is-active --quiet wg-rollback-guard.timer'
+check "sing-box rejects private targets"   $SSH 'sudo -n grep -q ip_is_private /opt/sing-box/config.json'
+if $SSH 'h=$(sudo -n wg show wg0 latest-handshakes | cut -f2); [ "${h:-0}" -gt $(( $(date +%s) - 180 )) ]' 2>/dev/null; then
+  ok "home peer handshake < 3 min ago"
+else
+  printf ' \033[33mWARN\033[0m no recent handshake from home (router peer missing, or tunnel down)\n'
+fi
+
 echo "== Containers =="
 check "tailscale container running" $SSH 'sudo -n podman ps --format "{{.Names}}" | grep -q tailscale'
 check "sing-box container running"  $SSH 'sudo -n podman ps --format "{{.Names}}" | grep -q sing-box'

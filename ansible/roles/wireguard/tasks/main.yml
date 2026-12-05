@@ -1,0 +1,149 @@
+---
+# Site-to-site WireGuard to the home MikroTik (its interface: wg-vps).
+# Routed L3 only: transit wg_transit_cidr, and only wg_home_cidrs are
+# routed into the tunnel. Home always initiates (dynamic PPPoE IP), so the
+# peer has no Endpoint; we learn it by roaming.
+#
+# Native systemd-networkd: it already runs eth0 (via cloud-init's netplan).
+# netplan is deliberately not used — `netplan apply` re-renders eth0 too.
+#
+# The box itself must never open connections INTO home. A standalone nftables
+# table (wg-guard) drops new flows out of wg0. It hooks in ahead of
+# iptables-nft, so netavark's FORWARD accept (which ufw can't override) can't
+# bypass it, and `ufw reload` doesn't flush it.
+
+- name: WireGuard tools (wg genkey/pubkey/show; the module is in-kernel)
+  ansible.builtin.apt:
+    name: wireguard-tools
+    state: present
+
+# ---- guard first: it must be in place before wg0 carries traffic ----
+- name: nftables guard ruleset
+  ansible.builtin.template:
+    src: wg-guard.nft.j2
+    dest: /etc/wg-guard.nft
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload wg-guard
+
+- name: nftables guard unit
+  ansible.builtin.copy:
+    src: wg-guard.service
+    dest: /etc/systemd/system/wg-guard.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: wg_guard_unit
+
+- name: Enable and start the guard
+  ansible.builtin.systemd_service:
+    name: wg-guard.service
+    enabled: true
+    state: started
+    daemon_reload: "{{ wg_guard_unit is changed }}"
+  # A --check run never installs the unit, so there's nothing to start yet.
+  when: not (ansible_check_mode and wg_guard_unit is changed)
+
+- name: Apply guard changes before the tunnel comes up
+  ansible.builtin.meta: flush_handlers
+
+# ---- keys: the private key is generated here and never leaves the box ----
+- name: Check for an existing private key
+  ansible.builtin.stat:
+    path: /etc/systemd/network/wg0.key
+  register: wg_key
+
+- name: Generate the private key (first run only)
+  ansible.builtin.shell: umask 077 && wg genkey > /etc/systemd/network/wg0.key
+  args:
+    creates: /etc/systemd/network/wg0.key
+
+- name: Private key readable by systemd-networkd only
+  ansible.builtin.file:
+    path: /etc/systemd/network/wg0.key
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  when: wg_key.stat.exists or not ansible_check_mode
+
+- name: Pre-shared key (same value as the router's terraform.tfvars)
+  ansible.builtin.copy:
+    content: "{{ wg_vps_psk }}\n"
+    dest: /etc/systemd/network/wg0.psk
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  no_log: true
+  notify: Recreate wg0
+
+# ---- the tunnel itself ----
+- name: Clear any leftover tunnel rollback guard
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - systemctl stop wg-rollback-guard.timer wg-rollback-guard.service
+    - systemctl reset-failed wg-rollback-guard.timer wg-rollback-guard.service
+  failed_when: false
+  changed_when: false
+
+# Belt and braces, like the ufw guard: if bringing wg0 up costs us the SSH
+# session, this removes the tunnel config again after 5 minutes. (Tailnet SSH
+# is the independent way back in while it waits.)
+- name: Arm tunnel rollback guard
+  ansible.builtin.command: >-
+    systemd-run --unit=wg-rollback-guard --on-active=300
+    /bin/sh -c 'rm -f /etc/systemd/network/90-wg0.netdev /etc/systemd/network/90-wg0.network;
+    ip link del wg0; networkctl reload'
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: wg0 netdev (keys by file reference, never inline)
+  ansible.builtin.template:
+    src: 90-wg0.netdev.j2
+    dest: /etc/systemd/network/90-wg0.netdev
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  notify: Recreate wg0
+
+- name: wg0 network (address + routes to the home prefixes)
+  ansible.builtin.template:
+    src: 90-wg0.network.j2
+    dest: /etc/systemd/network/90-wg0.network
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload networkd
+
+- name: Bring the tunnel up
+  ansible.builtin.meta: flush_handlers
+
+- name: Re-establish the SSH connection after the network change
+  ansible.builtin.meta: reset_connection
+
+- name: Confirm we still have access
+  ansible.builtin.ping:
+
+- name: Disarm tunnel rollback guard
+  ansible.builtin.command: systemctl stop wg-rollback-guard.timer wg-rollback-guard.service
+  failed_when: false
+  changed_when: false
+
+- name: Assert wg0 is up with its tunnel address
+  ansible.builtin.command: ip -4 -br addr show wg0
+  register: wg0_addr
+  changed_when: false
+  failed_when: wg_address not in wg0_addr.stdout
+  when: not ansible_check_mode
+
+- name: Read the public key (the router's peer needs it)
+  ansible.builtin.shell: wg pubkey < /etc/systemd/network/wg0.key
+  register: wg_pubkey
+  changed_when: false
+  check_mode: false
+  when: wg_key.stat.exists or not ansible_check_mode
+
+- name: Show the public key
+  ansible.builtin.debug:
+    msg: "german-vps WireGuard public key: {{ wg_pubkey.stdout }}"
+  when: wg_pubkey.stdout is defined

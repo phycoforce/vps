@@ -1,0 +1,16 @@
+---
+# Order matters: handlers run in this order when several are notified.
+
+# systemd 255 doesn't re-apply [WireGuard]/[WireGuardPeer] changes to an
+# existing netdev on reload, so drop the link and let networkd recreate it.
+- name: Recreate wg0
+  ansible.builtin.shell: ip link del wg0 2>/dev/null; networkctl reload
+
+- name: Reload networkd
+  ansible.builtin.shell: networkctl reload && { networkctl reconfigure wg0 || true; }
+
+- name: Reload wg-guard
+  ansible.builtin.systemd_service:
+    name: wg-guard.service
+    state: reloaded
+  when: not ansible_check_mode   # unit may not exist yet in a --check run

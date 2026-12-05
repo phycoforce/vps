@@ -3,8 +3,9 @@ resource "hcloud_ssh_key" "aaron" {
   public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPFQKaFMLobrQQZKoUow6k5jaKkwnyZJi/NoypeiQKoI"
 }
 
-# Ingress mirrors ufw on the host: ssh + sing-box. 3128/udp matters — without
-# it shadowsocks UDP relay silently degrades (see README security notes).
+# Ingress mirrors ufw on the host: ssh + sing-box + WireGuard. 3128/udp
+# matters — without it shadowsocks UDP relay silently degrades (see README
+# security notes).
 resource "hcloud_firewall" "vps" {
   name = "firewall-1"
 
@@ -26,6 +27,15 @@ resource "hcloud_firewall" "vps" {
     direction  = "in"
     protocol   = "udp"
     port       = "3128"
+    source_ips = ["0.0.0.0/0", "::/0"]
+  }
+
+  # Site-to-site tunnel from the home router. Open to all: home's IP is
+  # dynamic, and WireGuard never answers unauthenticated packets.
+  rule {
+    direction  = "in"
+    protocol   = "udp"
+    port       = "51820"
     source_ips = ["0.0.0.0/0", "::/0"]
   }
 }

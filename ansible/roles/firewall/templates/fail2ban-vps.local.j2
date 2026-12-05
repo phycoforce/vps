@@ -1,4 +1,4 @@
-# Managed by Ansible (roles/firewall).
+# {{ ansible_managed }}
 # ~10k failed SSH attempts/day hit this box; auth is key-only so legitimate
 # logins never trip the jail.
 
@@ -9,6 +9,9 @@ bantime.increment = true
 bantime.maxtime = 1w
 findtime = 10m
 maxretry = 4
+# Never ban home over the site-to-site tunnel. Loopback (where tailnet SSH
+# lands, via tailscale's userspace netstack) is covered by ignoreself.
+ignoreip = {{ wg_trusted_cidr }} {{ wg_transit_cidr }}
 
 [sshd]
 enabled = true

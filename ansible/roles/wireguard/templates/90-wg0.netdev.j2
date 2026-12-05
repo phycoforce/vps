@@ -1,0 +1,22 @@
+# {{ ansible_managed }}
+# Site-to-site tunnel to the home MikroTik (wg-vps). Home always initiates —
+# its PPPoE address is dynamic — so the peer has no Endpoint; we learn it by
+# roaming.
+[NetDev]
+Name=wg0
+Kind=wireguard
+MTUBytes={{ wg_mtu }}
+
+[WireGuard]
+PrivateKeyFile=/etc/systemd/network/wg0.key
+ListenPort={{ wg_listen_port }}
+
+[WireGuardPeer]
+PublicKey={{ wg_home_pubkey }}
+PresharedKeyFile=/etc/systemd/network/wg0.psk
+# Cryptokey routing doubles as a source filter: only these may arrive from
+# home. Never 0.0.0.0/0.
+{% for cidr in wg_home_cidrs %}
+AllowedIPs={{ cidr }}
+{% endfor %}
+AllowedIPs={{ wg_router_ip }}/32

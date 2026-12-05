@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+[Match]
+Name=wg0
+
+[Network]
+Address={{ wg_address }}
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Link]
+# Boot (and network-online.target) must never wait on the tunnel.
+RequiredForOnline=no
+{% for cidr in wg_home_cidrs %}
+
+[Route]
+Destination={{ cidr }}
+{% endfor %}

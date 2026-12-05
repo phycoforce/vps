@@ -1,0 +1,20 @@
+# Managed by Ansible (roles/wireguard).
+# Loads /etc/wg-guard.nft, a standalone nftables table. Don't use the stock
+# nftables.service for this: its /etc/nftables.conf starts with
+# `flush ruleset`, which would wipe ufw's and netavark's rules.
+[Unit]
+Description=nftables guard for the home tunnel (wg0)
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target systemd-networkd.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/wg-guard.nft
+ExecReload=/usr/sbin/nft -f /etc/wg-guard.nft
+ExecStop=/usr/sbin/nft delete table inet wg_guard
+
+[Install]
+WantedBy=sysinit.target

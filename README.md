@@ -92,8 +92,20 @@ Gotchas baked into the config:
   runs userspace netstack), `podman-auto-update.timer`.
 - **firewall** — ufw: default deny in/routed, `limit 22/tcp`,
   allow `3128/tcp+udp` plus the `route allow` rules podman's DNAT needs,
-  with an auto-rollback guard around the first enable. fail2ban sshd jail
-  (systemd backend, incremental bans).
+  `51820/udp` for the tunnel, and SSH from home TRUSTED on `wg0` (inserted
+  as rule 1 so it skips the rate limit), with an auto-rollback guard around
+  the first enable. fail2ban sshd jail (systemd backend, incremental bans,
+  never bans TRUSTED or the tunnel transit net).
+- **wireguard** — site-to-site tunnel to the home MikroTik (`wg-vps` there):
+  native systemd-networkd `wg0` (`10.255.0.2/30`, `51820/udp`, MTU 1420),
+  private key generated on the box (never leaves it), PSK from secrets. Home
+  always initiates (dynamic IP), so the peer has no Endpoint. Only
+  `wg_home_cidrs` (TRUSTED `10.0.10.0/24`) is routed into the tunnel. An
+  nftables table `inet wg_guard` (`wg-guard.service`) drops every *new*
+  connection from this box into the tunnel — it sits ahead of
+  ufw/netavark, so containers and tailscaled can't reach into home even if
+  the router's rules are relaxed. sing-box also rejects private destinations.
+  The play prints the public key the router needs.
 - **cleanup** — removes the retired squid quadlet/mask/images//opt/squid,
   the stale podman-1.x `libpod.conf`, and scrubs the squid password from
   root's bash history.
@@ -131,9 +143,19 @@ Gotchas baked into the config:
 
 ## Security posture notes
 
-- Ingress is filtered twice: Hetzner Cloud firewall (22, 3128) **and** ufw on
-  the host. Verify the Hetzner rule for 3128 includes **UDP**, or shadowsocks
-  UDP relay silently degrades.
+- Ingress is filtered twice: Hetzner Cloud firewall (22, 3128, 51820/udp)
+  **and** ufw on the host. Verify the Hetzner rule for 3128 includes **UDP**,
+  or shadowsocks UDP relay silently degrades.
+- **ufw can't filter container traffic.** netavark's `NETAVARK_FORWARD` jump
+  is the first rule in `FORWARD`, ahead of every ufw chain, so `ufw route`
+  rules never see container egress. Anything that must constrain containers
+  goes in its own nftables table at a priority below 0 (see `wg_guard`).
+- Tailnet SSH arrives at sshd from `127.0.0.1` (tailscale's userspace
+  netstack forwards it over loopback): ufw doesn't filter it and fail2ban's
+  `ignoreself` never bans it, so it stays a working way in whatever the
+  firewall state. Tailnet ACLs are the only control on it.
+- Never enable the stock `nftables.service`: `/etc/nftables.conf` starts with
+  `flush ruleset` and would wipe ufw's, netavark's and `wg_guard`'s rules.
 - **After any manual `ufw reload`/`ufw disable && enable`, run
   `sudo podman network reload --all`** — ufw's iptables-restore flushes
   netavark's FORWARD rules and sing-box stops accepting new connections until
