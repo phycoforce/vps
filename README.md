@@ -137,9 +137,17 @@ Gotchas baked into the config:
 2. `ansible/inventory.ini` needs no change — the addresses are reused.
 3. Secrets: new Tailscale auth key (tag:container) in `secrets/secrets.yml`
    (or restore `/opt/tailscale` to keep the node identity); keep the same
-   `shadowsocks_psk` so clients continue to work.
+   `shadowsocks_psk` so clients continue to work, and the same `wg_vps_psk`
+   (1Password: "WireGuard PSK - home router to Hetzner VPS") so it still
+   matches the router.
 4. `just ansible apply && just verify`.
 5. Fresh Tailscale registrations: approve the exit node in the admin console.
+6. Site-to-site tunnel: the new box generates a **new WireGuard keypair**
+   (the private key never leaves the box, so it can't be restored). Copy the
+   public key the play prints at the end (`german-vps WireGuard public key:
+   …`, or `sudo wg show wg0 public-key`) into the `german-vps` peer in the
+   mikrotik-terraform repo and apply it there. Home initiates, so the
+   tunnel comes up within ~25 s; `verify.sh` warns until it does.
 
 ## Security posture notes
 
