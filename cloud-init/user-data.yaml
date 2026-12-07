@@ -14,7 +14,7 @@
 #   2. Put a fresh Tailscale auth key (tag:container) in 1Password
 #      (infrastructure/german-vps, TAILSCALE_AUTHKEY) —
 #      or restore /opt/tailscale from backup to keep the node identity.
-#   3. Run: just ansible apply
+#   3. Run: mise run ansible:apply
 #   4. Approve the exit node in the Tailscale admin console (fresh registrations only).
 
 users:

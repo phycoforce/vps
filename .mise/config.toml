@@ -1,0 +1,82 @@
+# Tasks for this repo: `mise tasks` lists them, `mise run <task> [args…]` runs
+# one. Extra arguments go straight to ansible-playbook / tofu; put `--` first
+# to pass -h/--help through instead of getting the task's own help.
+#
+# Secrets: no [env] and no task logging here, on purpose. op authenticates via
+# the 1Password desktop app (one approval per terminal) and rendered values
+# stay in memory.
+
+[settings]
+task.quiet = true
+
+[task_config]
+shell = "bash -euo pipefail -c"
+
+[tasks."ansible:apply"]
+description = "Converge the server (idempotent, re-run any time)"
+dir = "{{ config_root }}/ansible"
+interactive = true
+usage = 'arg "[args]" var=#true help="Extra arguments for ansible-playbook"'
+run = '''
+eval "args=(${usage_args:-})"
+nix shell nixpkgs#ansible --command ansible-playbook site.yml "${args[@]}"
+'''
+
+[tasks."ansible:check"]
+description = "Dry run with diff (command-based tasks may still show as changed)"
+dir = "{{ config_root }}/ansible"
+interactive = true
+usage = 'arg "[args]" var=#true help="Extra arguments for ansible-playbook"'
+run = '''
+eval "args=(${usage_args:-})"
+nix shell nixpkgs#ansible --command ansible-playbook site.yml --check --diff "${args[@]}"
+'''
+
+[tasks."ansible:syntax"]
+description = "Syntax-check the playbook"
+dir = "{{ config_root }}/ansible"
+run = 'nix shell nixpkgs#ansible --command ansible-playbook site.yml --syntax-check'
+
+# Resolves a template's op:// references from 1Password to stdout. Runs in the
+# caller's directory, so callers pass paths relative to it. Capture the output
+# in a variable before use (as tf:plan does): inside <(...) a failed op inject
+# would go unnoticed and tofu would read an empty var file.
+[tasks.template]
+hide = true
+dir = "{{ cwd }}"
+usage = 'arg "<file>" help="Template with op:// references"'
+run = 'op inject --in-file "$usage_file"'
+
+[tasks."tf:apply"]
+description = "Apply Hetzner infra changes (token from 1Password)"
+dir = "{{ config_root }}/terraform"
+interactive = true
+usage = 'arg "[args]" var=#true help="Extra arguments for tofu apply"'
+run = '''
+eval "args=(${usage_args:-})"
+vars="$(mise run template terraform.tfvars.tpl)"
+nix shell nixpkgs#opentofu --command tofu apply -var-file=<(printf '%s\n' "$vars") "${args[@]}"
+'''
+
+[tasks."tf:init"]
+description = "Re-init providers after changing versions.tf"
+dir = "{{ config_root }}/terraform"
+usage = 'arg "[args]" var=#true help="Extra arguments for tofu init, e.g. -upgrade"'
+run = '''
+eval "args=(${usage_args:-})"
+nix shell nixpkgs#opentofu --command tofu init "${args[@]}"
+'''
+
+[tasks."tf:plan"]
+description = "Preview Hetzner infra changes (token from 1Password)"
+dir = "{{ config_root }}/terraform"
+usage = 'arg "[args]" var=#true help="Extra arguments for tofu plan"'
+run = '''
+eval "args=(${usage_args:-})"
+vars="$(mise run template terraform.tfvars.tpl)"
+nix shell nixpkgs#opentofu --command tofu plan -var-file=<(printf '%s\n' "$vars") "${args[@]}"
+'''
+
+[tasks.verify]
+description = "Post-apply health checks (plain ssh, no ansible needed)"
+run = "./scripts/verify.sh"
