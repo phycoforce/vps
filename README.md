@@ -21,6 +21,7 @@ ansible/     config *inside* the box — playbook, roles, inventory
 terraform/   Hetzner resources *around* it — OpenTofu, local state
 cloud-init/  day-0 user data, consumed by terraform on a rebuild
 scripts/     verify.sh health checks, apply.sh wrapper
+.mise/       task definitions (mise run …)
 archive/     retired configs kept for reference
 ```
 
@@ -34,7 +35,7 @@ disk:
 | Template                         | Consumer  | Items |
 |----------------------------------|-----------|-------|
 | `ansible/secrets.yml.tpl`        | Ansible: the play's first pre-task pipes `op inject` into `set_fact` | `german-vps` (`TAILSCALE_AUTHKEY`, `SHADOWSOCKS_PSK`, `UBUNTU_PRO_TOKEN`), `wireguard-vps` (`PSK`) |
-| `terraform/terraform.tfvars.tpl` | OpenTofu: `just tf …` passes `-var-file=<(just template …)` | `hetzner-cloud` (`HCLOUD_TOKEN`) |
+| `terraform/terraform.tfvars.tpl` | OpenTofu: the `tf:*` tasks render it with the hidden `template` task into a variable (so a failed `op inject` stops the task), then pass `-var-file=<(printf …)` | `hetzner-cloud` (`HCLOUD_TOKEN`) |
 
 `op` authenticates through the 1Password desktop app's CLI integration, so
 the first call in each terminal waits for an approval on screen. Nothing else
@@ -53,20 +54,25 @@ box, and in any saved `tofu plan -out` file (plans embed variable values;
 ## Usage
 
 ```sh
-just ansible syntax   # lint the playbook
-just ansible check    # dry run
-just ansible apply    # converge the server (idempotent, re-run any time)
-just verify           # post-apply health checks (plain ssh, no ansible)
+mise run ansible:syntax   # lint the playbook
+mise run ansible:check    # dry run
+mise run ansible:apply    # converge the server (idempotent, re-run any time)
+mise run verify           # post-apply health checks (plain ssh, no ansible)
 ```
 
+Tasks live in `.mise/config.toml` (`mise tasks` lists them). mise only loads
+it once trusted, so run `mise trust` once per checkout. Extra arguments go
+straight through to `ansible-playbook`/`tofu` (`-l`, `--tags`, `-target=…`,
+`-var …`); put `--` in front to forward `-h`/`--help`.
+
 Ansible is provided ad hoc through nix (`nix shell nixpkgs#ansible`); nothing
-else is required locally beyond `ssh` and the private key
+else is required locally beyond `mise`, `ssh` and the private key
 `~/.ssh/id_homelab`.
 
 Ansible and `verify.sh` reach the box as `vps.internal` over the tunnel, so
 run them from home (TRUSTED VLAN). Away from home, go over the tailnet:
-`just ansible apply -e ansible_host=100.120.185.89` and
-`VPS_HOST=100.120.185.89 just verify`. Changes to `wg0` itself are best
+`mise run ansible:apply -e ansible_host=100.120.185.89` and
+`VPS_HOST=100.120.185.89 mise run verify`. Changes to `wg0` itself are best
 applied over the tailnet: recreating the interface drops the tunnel until
 the router's next keepalive (≤ 25 s).
 
@@ -77,10 +83,10 @@ In order of preference, if `vps.internal` stops answering:
 1. **Tailnet SSH** — `ssh aaron@100.120.185.89` (or `german-vps.tailba8af.ts.net`).
    Independent of the tunnel, ufw and fail2ban (it arrives over loopback).
 2. **Reopen public SSH** (ufw and sshd still allow 22, only the Hetzner
-   firewall blocks it): `just tf apply -var allow_public_ssh=true`, or with no
+   firewall blocks it): `mise run tf:apply -var allow_public_ssh=true`, or with no
    workstation, in the Hetzner Cloud console: *Firewalls → firewall-1 →
    Rules → Inbound → Add rule*: TCP, port 22, source *Any IPv4* + *Any IPv6*,
-   save. Close it again afterwards with a plain `just tf apply` (that also
+   save. Close it again afterwards with a plain `mise run tf:apply` (that also
    reverts a console edit).
 3. **Console** — both accounts have locked passwords, so first *Servers →
    ubuntu-4gb-nbg1-4 → Rescue → Reset root password* (works via the running
@@ -97,8 +103,9 @@ them as adopted; nothing was recreated). Ansible remains the config layer
 *inside* the box; OpenTofu owns everything *around* it.
 
 ```sh
-just tf plan              # preview infra drift/changes
-just tf apply             # apply them
+mise run tf:plan          # preview infra drift/changes
+mise run tf:apply         # apply them (tofu asks for approval)
+mise run tf:init          # after changing versions.tf (add -upgrade to bump)
 ```
 
 The API token comes from 1Password (`hetzner-cloud/HCLOUD_TOKEN`, see
@@ -175,14 +182,14 @@ Gotchas baked into the config:
 
 1. Recreate through OpenTofu. (If this is an intentional rebuild rather than
    a dead box, first set `delete_protection`/`rebuild_protection` to `false`
-   and `just tf apply` before deleting anything.) The primary IPs survive the box
+   and `mise run tf:apply` before deleting anything.) The primary IPs survive the box
    (`auto_delete=false` + delete protection), so only the server is replaced:
    `tofu state rm hcloud_server.vps`, delete its stale `import` block from
    `imports.tf`, and add a `public_net` block to the server resource
    referencing `hcloud_primary_ip.ipv4.id` / `hcloud_primary_ip.ipv6.id` —
    safe here because it applies at create time; the hazard documented in
    `main.tf` only concerns adding the block to a live adopted server. Then
-   `just tf apply` — the replacement comes up on the **same addresses**, with
+   `mise run tf:apply` — the replacement comes up on the **same addresses**, with
    server type, image, location, firewall attachment, SSH key and
    `cloud-init/user-data.yaml` all from `terraform/main.tf`. If the create
    fails because cax11 is sold out (it often is), bump `server_type` to
@@ -195,7 +202,7 @@ Gotchas baked into the config:
    `german-vps/TAILSCALE_AUTHKEY` (or restore `/opt/tailscale` to keep the
    node identity). Leave `SHADOWSOCKS_PSK` alone so clients keep working, and
    `wireguard-vps/PSK` too: the router reads the same item.
-4. `just ansible apply && just verify`.
+4. `mise run ansible:apply && mise run verify`.
 5. Fresh Tailscale registrations: approve the exit node in the admin console.
 6. Site-to-site tunnel: the new box generates a **new WireGuard keypair**
    (the private key never leaves the box, so it can't be restored). Copy the
@@ -203,7 +210,7 @@ Gotchas baked into the config:
    …`, or `sudo wg show wg0 public-key`) into the `german-vps` peer in the
    mikrotik-terraform repo and apply it there. Home initiates, so the
    tunnel comes up within ~25 s; `verify.sh` warns until it does.
-7. Once `ssh vps.internal` works, close public SSH again: `just tf apply`.
+7. Once `ssh vps.internal` works, close public SSH again: `mise run tf:apply`.
 
 ## Security posture notes
 
